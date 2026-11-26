@@ -44,7 +44,7 @@ services:
       - ./qdrant/data:/qdrant/storage
 
   minio:
-    image: quay.io/minio/minio:RELEASE.2025-09-07T16-13-09Z
+    image: cgr.dev/chainguard/minio@sha256:f6243be11aaaa2fe654d260558e2b3fcef50135e78a3abfd0db802b13444f059
     ports:
       - "127.0.0.1:9000:9000"
       - "127.0.0.1:9001:9001"
