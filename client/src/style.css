@@ -20,6 +20,6 @@ textarea {
 button:focus-visible,
 input:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid #c5f946;
+  outline: 2px solid rgb(79 70 229 / 0.6);
   outline-offset: 2px;
 }

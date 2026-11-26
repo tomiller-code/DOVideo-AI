@@ -188,103 +188,125 @@ const formatTime = (timeStr) => {
 
 <style scoped>
 .project-card {
-  background: var(--bg-card);
-  border-radius: 12px;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
-  border: 1px solid var(--border-tech);
-  overflow: hidden;
-  transition: transform 0.2s;
   position: relative;
+  overflow: hidden;
+  background: var(--bg-card);
+  border: 1px solid var(--border-tech);
+  border-radius: 12px;
+  box-shadow: var(--shadow-float);
+  transition:
+    transform 0.2s,
+    border-color 0.2s,
+    box-shadow 0.2s;
 }
 .project-card:hover {
   transform: translateY(-2px);
-  border-color: var(--accent-lime);
+  border-color: rgb(var(--accent-rgb) / 0.35);
 }
+
 .card-meta {
   display: flex;
-  gap: 1.5rem;
-  padding: 1.5rem;
   align-items: center;
+  gap: 14px;
+  padding: 18px 56px 18px 20px;
   border-bottom: 1px solid var(--border-tech);
-  background: rgba(18, 21, 18, 0.5);
 }
 .meta-icon {
-  width: 56px;
-  height: 56px;
-  background: rgba(197, 249, 70, 0.05);
-  border: 1px solid var(--accent-lime);
-  border-radius: 8px;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: rgb(var(--accent-rgb) / 0.08);
   color: var(--accent-lime);
 }
+.meta-icon svg {
+  width: 22px;
+  height: 22px;
+}
+.meta-info {
+  flex: 1;
+  min-width: 0;
+}
 .filename-mask {
-  font-size: 1.1rem;
-  font-weight: 600;
-  white-space: nowrap;
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
-  max-width: 180px;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text-main);
 }
 .meta-tags {
   display: flex;
-  gap: 12px;
-  font-size: 0.85rem;
-  font-family: monospace;
-  margin-top: 5px;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 0.8rem;
 }
 .time-tag {
   color: var(--text-sub);
+  font-variant-numeric: tabular-nums;
 }
 .status-indicator {
-  font-weight: 600;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
 }
 .status-indicator.completed {
-  color: var(--accent-lime);
-  border: 1px solid var(--accent-lime);
-  background: rgba(197, 249, 70, 0.1);
+  color: #15803d;
+  background: #dcfce7;
 }
 .status-indicator.processing {
-  color: var(--accent-purple);
-  border: 1px solid var(--accent-purple);
-  animation: blink 1s infinite;
+  color: var(--accent-lime);
+  background: rgb(var(--accent-rgb) / 0.1);
+  animation: blink 1.2s infinite;
 }
 .status-indicator.failed {
-  color: #ff7c88;
-  border: 1px solid #ff4757;
-  background: rgba(255, 71, 87, 0.08);
+  color: var(--danger-text);
+  background: #fee2e2;
 }
 .status-indicator.unknown {
   color: var(--text-sub);
-  border: 1px solid var(--border-tech);
+  background: var(--bg-subtle);
 }
 
 /* 删除按钮 */
 .delete-btn {
   position: absolute;
-  top: 10px;
-  right: 10px;
-  background: transparent;
+  top: 18px;
+  right: 14px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
   border: none;
-  width: 36px;
-  height: 36px;
-  color: #71757a;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-sub);
   cursor: pointer;
   opacity: 0;
   transition:
     color 0.2s ease,
+    background 0.2s ease,
     opacity 0.2s ease;
-  z-index: 10;
+}
+.delete-btn svg {
+  width: 16px;
+  height: 16px;
 }
 .project-card:hover .delete-btn,
 .delete-btn:focus-visible {
   opacity: 1;
 }
 .delete-btn:hover:not(:disabled) {
-  color: #ff4757;
+  color: var(--danger-text);
+  background: #fee2e2;
 }
 .delete-btn:disabled {
   cursor: progress;
@@ -293,39 +315,55 @@ const formatTime = (timeStr) => {
 
 .action-dock {
   display: grid;
-  grid-template-columns: 1fr 1fr 1.5fr;
-  gap: 12px;
+  grid-template-columns: 1fr 1fr 1.25fr;
+  gap: 6px;
   padding: 12px;
-  background: rgba(5, 8, 5, 0.5);
 }
 .dock-item {
   position: relative;
-  border: 1px solid var(--border-tech);
-  background: var(--bg-card);
-  border-radius: 8px;
-  padding: 16px;
+  overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 6px;
+  padding: 9px 8px;
+  border: 1px solid var(--border-tech);
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: var(--text-main);
+  font-family: var(--font-sans);
+  font-size: 0.8rem;
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
-  transition: all 0.3s;
+  transition:
+    background 0.2s,
+    border-color 0.2s,
+    color 0.2s;
+}
+.dock-item .item-icon {
+  display: flex;
   color: var(--text-sub);
-  font-family: monospace;
-  overflow: hidden;
+}
+.dock-item svg {
+  width: 16px;
+  height: 16px;
 }
 .dock-item:hover:not(:disabled) {
-  color: var(--accent-lime);
-  border-color: var(--accent-lime);
-  background: rgba(197, 249, 70, 0.05);
+  background: var(--bg-subtle);
+  border-color: #d4d4d8;
 }
 .dock-item:disabled {
-  opacity: 0.3;
+  opacity: 0.45;
   cursor: not-allowed;
 }
 .dock-item.ai-core {
-  border-color: var(--accent-purple);
-  color: var(--accent-purple);
+  border-color: var(--accent-lime);
+  background: var(--accent-lime);
+  color: var(--text-inverse);
+}
+.dock-item.ai-core .item-icon {
+  color: var(--text-inverse);
 }
 .dock-item.ai-core .label-group {
   display: flex;
@@ -335,24 +373,16 @@ const formatTime = (timeStr) => {
 }
 .dock-item.ai-core .item-sub {
   font-size: 0.75rem;
-  color: var(--accent-purple);
   opacity: 0.8;
 }
 .dock-item.ai-core:hover:not(:disabled) {
-  border-color: var(--accent-lime);
-  color: var(--text-inverse);
-  background: var(--accent-lime);
-}
-.dock-item.ai-core:hover:not(:disabled) .item-sub {
-  color: var(--text-inverse);
+  border-color: #4338ca;
+  background: #4338ca;
 }
 
 @media (max-width: 720px) {
   .action-dock {
     grid-template-columns: 1fr;
-  }
-  .filename-mask {
-    max-width: 55vw;
   }
   .delete-btn {
     opacity: 1;
