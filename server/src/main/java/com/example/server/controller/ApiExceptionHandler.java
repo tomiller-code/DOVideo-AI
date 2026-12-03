@@ -12,6 +12,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
@@ -161,8 +162,14 @@ public class ApiExceptionHandler {
     return build(HttpStatus.INTERNAL_SERVER_ERROR, ErrorCode.INTERNAL_ERROR.code(), "服务暂时不可用");
   }
 
+  /**
+   * 显式指定 JSON：SSE 订阅请求带 {@code Accept: text/event-stream}，不指定时按 Accept 协商找不到能写 {@link Result}
+   * 的转换器，错误响应会丢失（例如令牌过期时前端收不到 401）。
+   */
   private ResponseEntity<Result<Void>> build(HttpStatus status, int code, String message) {
-    return ResponseEntity.status(status).body(Result.error(code, message));
+    return ResponseEntity.status(status)
+        .contentType(MediaType.APPLICATION_JSON)
+        .body(Result.error(code, message));
   }
 
   /**

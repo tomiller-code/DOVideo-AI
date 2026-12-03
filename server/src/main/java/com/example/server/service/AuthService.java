@@ -1,9 +1,11 @@
 package com.example.server.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.example.server.common.ErrorCode;
 import com.example.server.dto.AuthRequest;
 import com.example.server.dto.AuthResponse;
 import com.example.server.entity.User;
+import com.example.server.exception.BusinessException;
 import com.example.server.mapper.UserMapper;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -180,7 +182,7 @@ public class AuthService {
   public Long resolveUser(String authorization) {
     String token = bearerToken(authorization);
     String userId = redisTemplate.opsForValue().get(sessionKey(token));
-    if (userId == null) throw new SecurityException("登录状态已失效");
+    if (userId == null) throw new BusinessException(ErrorCode.UNAUTHORIZED, "登录状态已失效");
     return Long.valueOf(userId);
   }
 
@@ -238,10 +240,10 @@ public class AuthService {
 
   private String bearerToken(String authorization) {
     if (authorization == null || !authorization.startsWith("Bearer ")) {
-      throw new SecurityException("请先登录");
+      throw new BusinessException(ErrorCode.UNAUTHORIZED, "请先登录");
     }
     String token = authorization.substring("Bearer ".length()).trim();
-    if (token.length() < 32) throw new SecurityException("无效的登录凭证");
+    if (token.length() < 32) throw new BusinessException(ErrorCode.UNAUTHORIZED, "无效的登录凭证");
     return token;
   }
 
