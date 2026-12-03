@@ -141,13 +141,17 @@ public class AnalysisDispatchService {
   }
 
   private boolean tryAcquireQuota(Long userId) {
+    RRateLimiter globalLimiter = redissonClient.getRateLimiter("limit:ai:global");
+    globalLimiter.trySetRate(
+        RateType.OVERALL, GLOBAL_REQUESTS_PER_MINUTE, 1, RateIntervalUnit.MINUTES);
+    // RRateLimiter 拿到的令牌无法归还：全局已耗尽时若先扣用户令牌，用户会白白损失配额。
+    // 先看一眼全局余量再扣用户令牌。查看与扣减之间仍有极小竞争窗口，只影响边界上的个别请求。
+    if (globalLimiter.availablePermits() <= 0) return false;
+
     RRateLimiter userLimiter = redissonClient.getRateLimiter("limit:ai:user:" + userId);
     userLimiter.trySetRate(RateType.OVERALL, USER_REQUESTS_PER_MINUTE, 1, RateIntervalUnit.MINUTES);
     if (!userLimiter.tryAcquire()) return false;
 
-    RRateLimiter globalLimiter = redissonClient.getRateLimiter("limit:ai:global");
-    globalLimiter.trySetRate(
-        RateType.OVERALL, GLOBAL_REQUESTS_PER_MINUTE, 1, RateIntervalUnit.MINUTES);
     return globalLimiter.tryAcquire();
   }
 

@@ -86,6 +86,38 @@ class AnalysisDispatchServiceTest {
     verify(fixture.mq).convertAndSend(eq("analysis"), any(AnalysisTaskMsg.class));
   }
 
+  @Test
+  void exhaustedGlobalQuotaDoesNotConsumeTheUsersQuota() {
+    StringRedisTemplate redis = mock(StringRedisTemplate.class);
+    ValueOperations<String, String> values = mock(ValueOperations.class);
+    when(redis.opsForValue()).thenReturn(values);
+    when(values.setIfAbsent(anyString(), anyString(), any(Duration.class))).thenReturn(true);
+    RedissonClient redisson = mock(RedissonClient.class);
+    RRateLimiter userLimiter = mock(RRateLimiter.class);
+    RRateLimiter globalLimiter = mock(RRateLimiter.class);
+    when(redisson.getRateLimiter("limit:ai:user:1")).thenReturn(userLimiter);
+    when(redisson.getRateLimiter("limit:ai:global")).thenReturn(globalLimiter);
+    when(globalLimiter.availablePermits()).thenReturn(0L);
+    RocketMQTemplate mq = mock(RocketMQTemplate.class);
+    AnalysisDispatchService dispatch =
+        new AnalysisDispatchService(
+            mock(AiService.class),
+            mock(MediaService.class),
+            redis,
+            mq,
+            redisson,
+            mock(TaskEventService.class),
+            "analysis");
+
+    assertEquals(
+        AnalysisDispatchService.SubmissionResult.RATE_LIMITED,
+        dispatch.submit(media(), "goal", null));
+    verify(userLimiter, never()).tryAcquire();
+    verify(globalLimiter, never()).tryAcquire();
+    verify(redis).delete(anyString());
+    verifyNoInteractions(mq);
+  }
+
   private Fixture fixture() {
     StringRedisTemplate redis = mock(StringRedisTemplate.class);
     ValueOperations<String, String> values = mock(ValueOperations.class);
@@ -94,6 +126,7 @@ class AnalysisDispatchServiceTest {
     RedissonClient redisson = mock(RedissonClient.class);
     RRateLimiter limiter = mock(RRateLimiter.class);
     when(redisson.getRateLimiter(anyString())).thenReturn(limiter);
+    when(limiter.availablePermits()).thenReturn(30L);
     when(limiter.tryAcquire()).thenReturn(true);
     RocketMQTemplate mq = mock(RocketMQTemplate.class);
     TaskEventService events = mock(TaskEventService.class);
@@ -132,6 +165,7 @@ class AnalysisDispatchServiceTest {
     RedissonClient redisson = mock(RedissonClient.class);
     RRateLimiter limiter = mock(RRateLimiter.class);
     when(redisson.getRateLimiter(anyString())).thenReturn(limiter);
+    when(limiter.availablePermits()).thenReturn(30L);
     when(limiter.tryAcquire()).thenReturn(true);
     MediaService media = mock(MediaService.class);
     when(media.contentHash(anyLong())).thenReturn("a".repeat(32));
