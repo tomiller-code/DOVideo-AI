@@ -12,6 +12,7 @@ import com.example.server.service.FailedAnalysisTaskService;
 import com.example.server.service.MediaService;
 import com.example.server.service.TaskEventService;
 import com.example.server.utils.AnalysisTaskKeys;
+import com.example.server.utils.AnalysisTaskOwnership;
 import java.time.Duration;
 import java.util.NoSuchElementException;
 import org.apache.rocketmq.client.consumer.DefaultMQPushConsumer;
@@ -111,6 +112,7 @@ public class VideoAnalysisConsumer
     String activeKey = AnalysisTaskKeys.active(taskScope, goalDigest);
     String completedKey = AnalysisTaskKeys.completed(contentHash, goalDigest);
     String attemptsKey = AnalysisTaskKeys.attempts(taskScope, goalDigest);
+    String token = msg.getSubmissionToken();
     RLock lock = redissonClient.getLock(lockKey);
     RLock contentLock =
         !msg.isRevision() && !taskScope.equals(contentHash)
@@ -124,6 +126,12 @@ public class VideoAnalysisConsumer
       acquired = lock.tryLock();
       if (!acquired) {
         log.info("video_analysis_skipped mediaId={} acquired={}", mediaId, acquired);
+        return;
+      }
+      // 占位已被更新的提交取代（本消息积压超过 TTL 后用户重新提交）：新消息会完成这项工作，
+      // 这里直接确认。finally 里的释放会核对令牌，不会删掉新提交的占位。
+      if (!AnalysisTaskOwnership.confirm(redisTemplate, activeKey, token, ACTIVE_TTL)) {
+        log.info("video_analysis_superseded mediaId={}", mediaId);
         return;
       }
       if (contentLock != null) {
@@ -223,7 +231,7 @@ public class VideoAnalysisConsumer
       if (!permanent && acquired && attempt > 0 && attempt < MAX_DELIVERY_ATTEMPTS) {
         // 重试期间 active 不能掉，不然前端会以为任务结束，又塞进来一份相同工作。
         retrying = true;
-        redisTemplate.expire(activeKey, ACTIVE_TTL);
+        AnalysisTaskOwnership.renew(redisTemplate, activeKey, token, ACTIVE_TTL);
         saveStage(mediaId, msg.getUserGoal(), mode, TaskStage.RETRYING);
         taskEventService.publishAnalysis(
             mediaId,
@@ -271,7 +279,8 @@ public class VideoAnalysisConsumer
     } finally {
       if (acquired) {
         try {
-          if (!retrying) redisTemplate.delete(java.util.List.of(activeKey, attemptsKey));
+          if (!retrying)
+            AnalysisTaskOwnership.release(redisTemplate, token, activeKey, attemptsKey);
         } catch (RuntimeException cleanupError) {
           // A transient cache failure must not skip unlock: the watchdog would keep
           // renewing this lock and prevent later consumers from making progress.
@@ -344,10 +353,11 @@ public class VideoAnalysisConsumer
       AnalysisMode mode = AnalysisMode.fromNullable(msg.getMode());
       String taskScope = AnalysisTaskKeys.mediaScope(msg.getMediaId());
       String goalDigest = AnalysisTaskKeys.goalDigest(msg.getUserGoal(), mode);
-      redisTemplate.delete(
-          java.util.List.of(
-              AnalysisTaskKeys.active(taskScope, goalDigest),
-              AnalysisTaskKeys.attempts(taskScope, goalDigest)));
+      AnalysisTaskOwnership.release(
+          redisTemplate,
+          msg.getSubmissionToken(),
+          AnalysisTaskKeys.active(taskScope, goalDigest),
+          AnalysisTaskKeys.attempts(taskScope, goalDigest));
       saveStage(msg.getMediaId(), msg.getUserGoal(), mode, TaskStage.DEAD_LETTERED);
       taskEventService.publishAnalysis(
           msg.getMediaId(),

@@ -9,6 +9,7 @@ import com.example.server.dto.TaskStatus;
 import com.example.server.entity.MediaFile;
 import com.example.server.exception.BusinessException;
 import com.example.server.utils.AnalysisTaskKeys;
+import com.example.server.utils.AnalysisTaskOwnership;
 import java.time.Duration;
 import org.apache.rocketmq.spring.core.RocketMQTemplate;
 import org.redisson.api.RRateLimiter;
@@ -68,13 +69,15 @@ public class AnalysisDispatchService {
     String contentHash = revision == null ? contentHash(mediaId) : "media-" + mediaId;
     String goalDigest = AnalysisTaskKeys.goalDigest(goal, resolvedMode);
     String activeKey = AnalysisTaskKeys.active(AnalysisTaskKeys.mediaScope(mediaId), goalDigest);
-    Boolean accepted =
-        redisTemplate.opsForValue().setIfAbsent(activeKey, String.valueOf(mediaId), ACTIVE_TTL);
-    if (!Boolean.TRUE.equals(accepted)) return SubmissionResult.DUPLICATE;
+    // 占位里存本次提交的令牌而不是 mediaId，消费者据此核对持有者，旧任务不会误删新任务的占位。
+    String token = AnalysisTaskOwnership.newToken();
+    if (!AnalysisTaskOwnership.claim(redisTemplate, activeKey, token, ACTIVE_TTL)) {
+      return SubmissionResult.DUPLICATE;
+    }
 
     try {
       if (!tryAcquireQuota(mediaFile.getUserId())) {
-        redisTemplate.delete(activeKey);
+        AnalysisTaskOwnership.release(redisTemplate, token, activeKey);
         return SubmissionResult.RATE_LIMITED;
       }
       // 旧结果先留着。消费者真正接手后再切 Checkpoint，MQ 投递失败时用户还有结果可看。
@@ -83,9 +86,9 @@ public class AnalysisDispatchService {
           mediaId, goal, resolvedMode, TaskStatus.State.QUEUED, "任务正在提交到异步分析队列", TaskStage.QUEUED);
       rocketMQTemplate.convertAndSend(
           analysisTopic,
-          new AnalysisTaskMsg(mediaId, action, contentHash, goal, resolvedMode.name()));
+          new AnalysisTaskMsg(mediaId, action, contentHash, goal, resolvedMode.name(), token));
     } catch (RuntimeException e) {
-      redisTemplate.delete(activeKey);
+      AnalysisTaskOwnership.release(redisTemplate, token, activeKey);
       if (revision != null) aiService.cancelStagedRevision(mediaId, goal, resolvedMode);
       publishStatus(
           mediaId,

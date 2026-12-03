@@ -8,6 +8,7 @@ import com.example.server.dto.TaskStatus;
 import com.example.server.entity.FailedAnalysisTask;
 import com.example.server.mapper.FailedAnalysisTaskMapper;
 import com.example.server.utils.AnalysisTaskKeys;
+import com.example.server.utils.AnalysisTaskOwnership;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -111,11 +112,11 @@ public class FailedAnalysisTaskService {
     String goalDigest = AnalysisTaskKeys.goalDigest(task.getUserGoal(), mode);
     String taskScope = AnalysisTaskKeys.mediaScope(task.getMediaId());
     String activeKey = AnalysisTaskKeys.active(taskScope, goalDigest);
-    Boolean accepted =
-        redisTemplate
-            .opsForValue()
-            .setIfAbsent(activeKey, String.valueOf(task.getMediaId()), ACTIVE_TTL);
-    if (!Boolean.TRUE.equals(accepted)) throw new IllegalArgumentException("相同任务正在处理中");
+    // 重放是一次新的提交，生成新令牌；台账里不保存原消息的令牌。
+    String token = AnalysisTaskOwnership.newToken();
+    if (!AnalysisTaskOwnership.claim(redisTemplate, activeKey, token, ACTIVE_TTL)) {
+      throw new IllegalArgumentException("相同任务正在处理中");
+    }
 
     boolean dispatched = false;
     try {
@@ -125,7 +126,12 @@ public class FailedAnalysisTaskService {
       rocketMQTemplate.convertAndSend(
           analysisTopic,
           new AnalysisTaskMsg(
-              task.getMediaId(), task.getAction(), contentHash, task.getUserGoal(), mode.name()));
+              task.getMediaId(),
+              task.getAction(),
+              contentHash,
+              task.getUserGoal(),
+              mode.name(),
+              token));
       dispatched = true;
       task.setStatus(STATUS_REQUEUED);
       task.setUpdatedAt(LocalDateTime.now());
@@ -134,7 +140,7 @@ public class FailedAnalysisTaskService {
       }
     } catch (RuntimeException e) {
       if (!dispatched) {
-        redisTemplate.delete(activeKey);
+        AnalysisTaskOwnership.release(redisTemplate, token, activeKey);
         publishReplayStatus(
             task, mode, TaskStatus.State.FAILED, TaskStage.DISPATCH_FAILED, "失败任务重新入队失败，请稍后重试");
       } else {

@@ -15,6 +15,9 @@ public class AnalysisTaskMsg implements Serializable {
   /** 分析模式名(见 {@link AnalysisMode})。可空,历史消息或缺省时按 GENERAL 处理。 */
   private String mode;
 
+  /** 本次提交写进 activeKey 的随机令牌，用于核对占位持有者。可空：升级前投递的旧消息没有令牌。 */
+  private String submissionToken;
+
   public AnalysisTaskMsg() {}
 
   /** 兼容旧调用方的四参构造器,模式默认 GENERAL。 */
@@ -24,11 +27,22 @@ public class AnalysisTaskMsg implements Serializable {
 
   public AnalysisTaskMsg(
       Long mediaId, String action, String contentHash, String userGoal, String mode) {
+    this(mediaId, action, contentHash, userGoal, mode, null);
+  }
+
+  public AnalysisTaskMsg(
+      Long mediaId,
+      String action,
+      String contentHash,
+      String userGoal,
+      String mode,
+      String submissionToken) {
     this.mediaId = mediaId;
     this.action = action;
     this.contentHash = contentHash;
     this.userGoal = userGoal;
     this.mode = mode;
+    this.submissionToken = submissionToken;
   }
 
   public Long getMediaId() {
@@ -69,6 +83,14 @@ public class AnalysisTaskMsg implements Serializable {
 
   public void setMode(String mode) {
     this.mode = mode;
+  }
+
+  public String getSubmissionToken() {
+    return submissionToken;
+  }
+
+  public void setSubmissionToken(String submissionToken) {
+    this.submissionToken = submissionToken;
   }
 
   public boolean isRevision() {

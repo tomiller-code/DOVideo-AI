@@ -15,6 +15,7 @@ import org.redisson.api.RRateLimiter;
 import org.redisson.api.RedissonClient;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.script.RedisScript;
 
 class AnalysisDispatchServiceTest {
   @Test
@@ -114,7 +115,7 @@ class AnalysisDispatchServiceTest {
         dispatch.submit(media(), "goal", null));
     verify(userLimiter, never()).tryAcquire();
     verify(globalLimiter, never()).tryAcquire();
-    verify(redis).delete(anyString());
+    verify(redis).execute(any(RedisScript.class), anyList(), anyString());
     verifyNoInteractions(mq);
   }
 
