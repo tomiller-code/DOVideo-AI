@@ -53,6 +53,7 @@ public class VideoContextService {
   private final ThreadPoolTaskExecutor ocrExecutor;
   private final AgentTelemetry telemetry;
   private final MediaProcessRunner processes;
+  private Duration branchTimeout = Duration.ofMinutes(60);
 
   public VideoContextService(
       SegmentedTranscriptionService transcriptionService,
@@ -69,6 +70,11 @@ public class VideoContextService {
     this.ocrExecutor = ocrExecutor;
     this.telemetry = telemetry;
     this.processes = processes;
+  }
+
+  /** 只给测试缩短 ASR/OCR 两路共享的总时间预算。 */
+  void branchTimeout(Duration timeout) {
+    this.branchTimeout = timeout;
   }
 
   public VideoContext build(String videoPath, String userGoal) {
@@ -103,14 +109,17 @@ public class VideoContextService {
                       traceId,
                       uploadedEvidenceFrames));
       try {
-        long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(60);
+        long deadline = System.nanoTime() + branchTimeout.toNanos();
         BranchResult<TranscriptSegment> transcriptResult = awaitBranch(transcriptFuture, deadline);
         BranchResult<FramePart> frameResult = awaitBranch(frameFuture, deadline);
+        if (transcriptResult.timedOut() || frameResult.timedOut()) {
+          // 超时的分支按失败处理：先取消它，再和单路失败一样交给 finishContext 降级，
+          // 不丢掉已经完成的那一路。两路都超时时 finishContext 会整体失败。
+          telemetry.increment(traceId, "videoContextBranchTimeouts", 1);
+          cleanupWorkDir = cancelBranches(branchesFinished, transcriptFuture, frameFuture);
+        }
         return finishContext(
             videoPath, userGoal, traceId, transcriptResult, frameResult, uploadedEvidenceFrames);
-      } catch (TimeoutException e) {
-        cleanupWorkDir = cancelBranches(branchesFinished, transcriptFuture, frameFuture);
-        throw new IllegalStateException("VideoContext 分支处理超过总时间预算", e);
       } catch (InterruptedException e) {
         cleanupWorkDir = cancelBranches(branchesFinished, transcriptFuture, frameFuture);
         Thread.currentThread().interrupt();
@@ -233,11 +242,16 @@ public class VideoContextService {
     }
   }
 
+  /** 等到截止时间为止；已经完成的分支即使截止时间已过也照常取结果，没完成的记为超时失败。 */
   private <T> BranchResult<T> awaitBranch(Future<BranchResult<T>> future, long deadlineNanos)
-      throws InterruptedException, ExecutionException, TimeoutException {
-    long remainingNanos = deadlineNanos - System.nanoTime();
-    if (remainingNanos <= 0) throw new TimeoutException("VideoContext 总时间预算已耗尽");
-    return future.get(remainingNanos, TimeUnit.NANOSECONDS);
+      throws InterruptedException, ExecutionException {
+    try {
+      if (future.isDone()) return future.get();
+      long remainingNanos = Math.max(0, deadlineNanos - System.nanoTime());
+      return future.get(remainingNanos, TimeUnit.NANOSECONDS);
+    } catch (TimeoutException e) {
+      return BranchResult.timeout(new TimeoutException("VideoContext 分支超过总时间预算"));
+    }
   }
 
   private boolean cancelBranches(CountDownLatch branchesFinished, Future<?>... futures) {
@@ -414,13 +428,17 @@ public class VideoContextService {
 
   private record FramePart(long timestampMs, String ocrText, String frameName) {}
 
-  private record BranchResult<T>(List<T> items, Exception error) {
+  private record BranchResult<T>(List<T> items, Exception error, boolean timedOut) {
     private static <T> BranchResult<T> success(List<T> items) {
-      return new BranchResult<>(items, null);
+      return new BranchResult<>(items, null, false);
     }
 
     private static <T> BranchResult<T> failure(Exception error) {
-      return new BranchResult<>(List.of(), error);
+      return new BranchResult<>(List.of(), error, false);
+    }
+
+    private static <T> BranchResult<T> timeout(TimeoutException error) {
+      return new BranchResult<>(List.of(), error, true);
     }
 
     private boolean failed() {
