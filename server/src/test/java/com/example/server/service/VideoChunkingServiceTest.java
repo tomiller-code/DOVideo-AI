@@ -57,6 +57,50 @@ class VideoChunkingServiceTest {
     assertTrue(chunks.get(0).embedding().isEmpty());
   }
 
+  @Test
+  void fallbackResultsAreMarkedDegradedSoTheyAreNotPersisted() {
+    DeepSeekUtils model = mock(DeepSeekUtils.class);
+    EmbeddingUtils embeddings = mock(EmbeddingUtils.class);
+    when(embeddings.embed(anyString())).thenReturn(List.of(1.0));
+    VideoChunkingService service =
+        new VideoChunkingService(model, embeddings, mock(AgentTelemetry.class));
+    VideoSegment evidence = new VideoSegment(0, 60_000, "speech", List.of(), List.of());
+
+    when(model.summarizeChunk(anyList()))
+        .thenReturn(new VideoChunk.ChunkSummary("summary", List.of("term")));
+    assertFalse(service.buildIndex(List.of(evidence)).degraded());
+
+    when(model.summarizeChunk(anyList())).thenThrow(new IllegalStateException("offline"));
+    assertTrue(service.buildIndex(List.of(evidence)).degraded());
+
+    doReturn(new VideoChunk.ChunkSummary("summary", List.of("term")))
+        .when(model)
+        .summarizeChunk(anyList());
+    when(embeddings.embed(anyString())).thenThrow(new IllegalStateException("offline"));
+    assertTrue(service.buildIndex(List.of(evidence)).degraded());
+  }
+
+  @Test
+  void exhaustedAgentBudgetStopsChunkingInsteadOfFallingBack() {
+    DeepSeekUtils model = mock(DeepSeekUtils.class);
+    EmbeddingUtils embeddings = mock(EmbeddingUtils.class);
+    // 和真实的 summarizeChunk 一样：截止异常被包在 IllegalStateException 里。
+    when(model.summarizeChunk(anyList()))
+        .thenThrow(
+            new IllegalStateException(
+                "视频片段摘要失败",
+                new AgentExecutionBudget.DeadlineExceededException("budget exhausted")));
+    VideoChunkingService service =
+        new VideoChunkingService(model, embeddings, mock(AgentTelemetry.class));
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            service.buildIndex(
+                List.of(new VideoSegment(0, 60_000, "speech", List.of(), List.of()))));
+    verifyNoInteractions(embeddings);
+  }
+
   private VideoSegment segment(long start) {
     return new VideoSegment(start, start + 1, "text", List.of(), List.of());
   }

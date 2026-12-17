@@ -147,7 +147,13 @@ public class LongVideoContextService {
         telemetry.incrementCurrent("chunkCheckpointHits", 1);
         return chunks;
       }
-      chunks = chunkingService.build(segments);
+      VideoChunkingService.ChunkBuild built = chunkingService.buildIndex(segments);
+      chunks = built.chunks();
+      if (built.degraded()) {
+        // 降级结果只用于本次检索；不写检查点和向量库，依赖恢复后下一次请求会重新构建。
+        telemetry.incrementCurrent("degradedChunksNotPersisted", 1);
+        return chunks;
+      }
       checkpointService.saveChunks(mediaId, chunks);
       retrievalService.index(mediaId, chunks);
       return chunks;

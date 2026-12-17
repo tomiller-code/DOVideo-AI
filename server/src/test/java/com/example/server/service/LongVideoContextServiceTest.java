@@ -60,12 +60,12 @@ class LongVideoContextServiceTest {
             })
         .when(checkpoints)
         .saveChunks(eq(7L), anyList());
-    when(builder.build(context.segments()))
+    when(builder.buildIndex(context.segments()))
         .thenAnswer(
             call -> {
               entered.countDown();
               assertTrue(release.await(5, TimeUnit.SECONDS));
-              return chunks;
+              return new VideoChunkingService.ChunkBuild(chunks, false);
             });
     LongVideoContextService service =
         new LongVideoContextService(
@@ -81,7 +81,7 @@ class LongVideoContextServiceTest {
     } finally {
       release.countDown();
     }
-    verify(builder, times(1)).build(context.segments());
+    verify(builder, times(1)).buildIndex(context.segments());
     verify(checkpoints, times(1)).saveChunks(7L, chunks);
     verify(retrieval, times(1)).index(7L, chunks);
     verify(retrieval, times(2)).search(7L, "query", chunks);
@@ -128,7 +128,7 @@ class LongVideoContextServiceTest {
     when(redis.getLock(anyString())).thenReturn(lock);
     when(lock.tryLock(anyLong(), any())).thenReturn(true);
     when(lock.isHeldByCurrentThread()).thenReturn(true);
-    when(builder.build(anyList())).thenThrow(new IllegalStateException("provider failed"));
+    when(builder.buildIndex(anyList())).thenThrow(new IllegalStateException("provider failed"));
     LongVideoContextService service =
         new LongVideoContextService(
             mock(AgentTelemetry.class),
@@ -141,13 +141,43 @@ class LongVideoContextServiceTest {
     verify(checkpoints, never()).saveChunks(anyLong(), anyList());
     when(lock.tryLock(anyLong(), any())).thenReturn(false);
     assertThrows(IllegalStateException.class, () -> service.searchEvidence(7L, context));
-    verify(builder, times(1)).build(anyList());
+    verify(builder, times(1)).buildIndex(anyList());
     when(lock.tryLock(anyLong(), any())).thenReturn(true);
     List<VideoChunk> recovered =
         List.of(new VideoChunk(0, 600_000, "recovered", List.of(), context.segments(), List.of()));
-    doReturn(recovered).when(builder).build(anyList());
+    doReturn(new VideoChunkingService.ChunkBuild(recovered, false))
+        .when(builder)
+        .buildIndex(anyList());
     assertDoesNotThrow(() -> service.searchEvidence(7L, context));
     verify(checkpoints).saveChunks(7L, recovered);
     verify(lock, times(2)).unlock();
+  }
+
+  @Test
+  void degradedChunksServeThisSearchButAreNotPersisted() throws Exception {
+    AgentCheckpointService checkpoints = mock(AgentCheckpointService.class);
+    VideoChunkingService builder = mock(VideoChunkingService.class);
+    VideoEvidenceRetrievalService retrieval = mock(VideoEvidenceRetrievalService.class);
+    RedissonClient redis = mock(RedissonClient.class);
+    RLock lock = mock(RLock.class);
+    when(redis.getLock(anyString())).thenReturn(lock);
+    when(lock.tryLock(anyLong(), any())).thenReturn(true);
+    when(lock.isHeldByCurrentThread()).thenReturn(true);
+    List<VideoChunk> degraded =
+        List.of(new VideoChunk(0, 600_000, "raw text", List.of(), context.segments(), List.of()));
+    when(builder.buildIndex(anyList()))
+        .thenReturn(new VideoChunkingService.ChunkBuild(degraded, true));
+    LongVideoContextService service =
+        new LongVideoContextService(
+            mock(AgentTelemetry.class), checkpoints, builder, retrieval, redis);
+
+    service.searchEvidence(7L, context);
+    service.searchEvidence(7L, context);
+
+    // 每次都用降级结果完成检索，但不落检查点、不写向量库，所以下一次会重新构建。
+    verify(retrieval, times(2)).search(7L, "query", degraded);
+    verify(checkpoints, never()).saveChunks(anyLong(), anyList());
+    verify(retrieval, never()).index(anyLong(), anyList());
+    verify(builder, times(2)).buildIndex(anyList());
   }
 }
