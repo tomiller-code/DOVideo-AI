@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -45,6 +46,9 @@ class AgentCheckpointServiceTest {
 
     assertTrue(service.beginStagedRevision(7L, "审查视频", AnalysisMode.REVIEW));
     verify(repository).deleteByPrefix(eq(7L), anyString());
+    // 目标缓存要等事务提交后再删，不能在事务里直接删 Redis。
+    verify(repository).evictCacheAfterCommit(anyString());
+    verify(redis, never()).delete(anyString());
     verify(repository)
         .write(
             eq(7L),

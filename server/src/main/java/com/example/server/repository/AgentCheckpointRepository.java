@@ -111,18 +111,23 @@ public class AgentCheckpointRepository {
   @Transactional
   public void delete(Long mediaId, String checkpointName, String redisKey) {
     checkpointMapper.delete(mediaId, checkpointName);
+    evictCacheAfterCommit(redisKey);
+  }
+
+  public void deleteByMediaId(Long mediaId) {
+    checkpointMapper.deleteByMediaId(mediaId);
+  }
+
+  /** 事务提交后再删缓存。提交前删除会被并发读把旧值回填回来，提交后旧值就留在缓存里直到 TTL 过期。外层事务里先登记的回调先执行，所以随后写入的新字段不会被这次删除覆盖。 */
+  public void evictCacheAfterCommit(String redisKey) {
     afterCommit(
         () -> {
           try {
             redisTemplate.delete(redisKey);
           } catch (RuntimeException e) {
-            log.warn("agent_checkpoint_cache_delete_failed key={}", redisKey, e);
+            log.warn("agent_checkpoint_cache_evict_failed key={}", redisKey, e);
           }
         });
-  }
-
-  public void deleteByMediaId(Long mediaId) {
-    checkpointMapper.deleteByMediaId(mediaId);
   }
 
   private <T> T read(

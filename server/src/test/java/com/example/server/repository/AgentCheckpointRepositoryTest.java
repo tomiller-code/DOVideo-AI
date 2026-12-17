@@ -11,8 +11,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.HashMap;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
 import org.springframework.data.redis.core.HashOperations;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class AgentCheckpointRepositoryTest {
   @Test
@@ -59,5 +62,33 @@ class AgentCheckpointRepositoryTest {
     repository.write(7L, "plan", "stage", "key", "plan", TaskStage.PLAN_COMPLETED, "payload");
     verify(hashes).putAll("key", Map.of("plan", "\"payload\"", "stage", "PLAN_COMPLETED"));
     verify(hashes, never()).put(anyString(), any(), any());
+  }
+
+  @Test
+  void cacheEvictionWaitsForCommitAndRunsBeforeLaterCacheWrites() {
+    StringRedisTemplate redis = mock(StringRedisTemplate.class);
+    HashOperations<String, Object, Object> hashes = mock(HashOperations.class);
+    when(redis.opsForHash()).thenReturn(hashes);
+    AgentCheckpointRepository repository =
+        new AgentCheckpointRepository(redis, new ObjectMapper(), mock(AgentCheckpointMapper.class));
+    TransactionSynchronizationManager.initSynchronization();
+    TransactionSynchronizationManager.setActualTransactionActive(true);
+    try {
+      repository.evictCacheAfterCommit("key");
+      repository.write(7L, "plan", "stage", "key", "plan", TaskStage.PLAN_COMPLETED, "payload");
+
+      // 提交前不能碰缓存：此时删除会被并发读回填旧值。
+      verify(redis, never()).delete(anyString());
+      verify(hashes, never()).putAll(anyString(), anyMap());
+
+      TransactionSynchronizationManager.getSynchronizations()
+          .forEach(TransactionSynchronization::afterCommit);
+      InOrder order = inOrder(redis, hashes);
+      order.verify(redis).delete("key");
+      order.verify(hashes).putAll("key", Map.of("plan", "\"payload\"", "stage", "PLAN_COMPLETED"));
+    } finally {
+      TransactionSynchronizationManager.clearSynchronization();
+      TransactionSynchronizationManager.setActualTransactionActive(false);
+    }
   }
 }

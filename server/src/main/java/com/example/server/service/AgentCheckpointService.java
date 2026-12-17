@@ -260,7 +260,7 @@ public class AgentCheckpointService {
     if (revision.applied()) return true;
 
     checkpointRepository.deleteByPrefix(mediaId, goalCheckpoint(goal, mode, ""));
-    redisTemplate.delete(goalKey(mediaId, goal, mode));
+    checkpointRepository.evictCacheAfterCommit(goalKey(mediaId, goal, mode));
     if (revision.plan() != null) savePlan(mediaId, goal, mode, revision.plan());
     checkpointRepository.writeStandalone(
         mediaId,
